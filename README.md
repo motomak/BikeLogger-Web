@@ -4,7 +4,15 @@
 
 Experimental motorcycle lean angle and GPS logger. The UI is in Japanese. No account, tracking SDK, map API or routing server. Navigation is outside this first release.
 
-## 0.1.2 · BIKE dashboard
+## 0.1.3 · Measurement preview and replay
+
+Use 計測準備 to check motion and optional GPS without saving. START also works directly. Stand correction is experimental. It requires a stable left lean, a lift toward vertical and one second of stability with a recent stationary speed fix before departure. Check zero before riding. Mount the phone upright facing the rider. A and B show estimated peak acceleration and braking. The moving dot shows the current estimate, with full travel at ±0.35 g. Pitch, vibration and grade changes introduce error.
+
+LogViewer → 再生 shows a moving 60-second window. Drag the graph, use the slider or change playback speed. CSV adds forward_g as column 16. Older records remain readable and lack this channel.
+
+「計測準備」で保存せずにセンサーを確認できます。サイドスタンド補正は停止を示すGPS速度が必要です。起こした後は直立で0°を確認してください。ログ一覧の「再生」で左右にグラフを動かせます。
+
+## BIKE dashboard
 
 Tap the tire while stationary to recalibrate. Use MAP for the night theme and the gear for GPS settings. LogViewer lists local rides and exports CSV. Dashed controls mark unavailable features.
 
