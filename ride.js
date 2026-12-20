@@ -37,7 +37,7 @@ function updateG(){
   pin.style.background=Math.abs(forward)<.02?'#52758b':forward>0?'#189dd8':'#ee9144'
  }
 }
-// Portrait mount facing the rider. Project specific force onto the forward
+// Screen-aligned mount facing the rider. Project specific force onto the forward
 // axis, orthogonal to gravity at calibration. Pitch changes introduce error.
 function vehicleMotion(t,g,w,ok,dt,angle,gravityAngle){
  const rawG=(g.y*Math.sin(r.pitch)-g.z*Math.cos(r.pitch))/9.80665
@@ -105,20 +105,46 @@ function render(){
  }
 }
 function reset(){
+ r.polarity=0
  forward=null;standPose=null;stable=[];movingSince=0
  cal=[];last=0;bank=null;gyro=false;rest=0;rate=null;events=[];phase='cal'
  put('note','直立のまま約1秒静止してください');$('zero').disabled=true
 }
+// DeviceMotion axes follow the device, even when CSS is in landscape.
+// Screen angle is counter-clockwise. beta is X, gamma is Y and alpha is Z.
+function frameAngle(){
+ const a=window.screen?.orientation?.angle
+ const deg=finite(a)?a:finite(window.orientation)?window.orientation:0
+ return (Math.round(deg/90)%4+4)%4
+}
+function screenAxes(x,y,q){
+ switch(q){
+  case 1:return [-y,x]
+  case 2:return [-x,-y]
+  case 3:return [y,-x]
+  default:return [x,y]
+ }
+}
 function motion(e){
  if(!r||r.demo||!phase)return
- const t=now(),raw=e.accelerationIncludingGravity,w=e.rotationRate
+ const t=now(),raw=e.accelerationIncludingGravity,rot=e.rotationRate
  if(!raw||![raw.x,raw.y,raw.z].every(finite))return
- // Upright portrait calibration normalizes opposite gravity conventions.
- if(!r.polarity && Math.abs(raw.y)>=4)r.polarity=Math.sign(raw.y)
- const sign=r.polarity||1
- const g={x:raw.x*sign,y:raw.y*sign,z:raw.z*sign}
+ const q=frameAngle()
+ if(r.frame!==q && !(r.frame!=null && departed && phase==='live')){
+  // Never change the mount reference during a ride just because the OS rotated.
+  if(r.frame!=null && phase!=='lost')reset()
+  r.frame=q;r.polarity=0
+ }
+ const [x,y]=screenAxes(raw.x,raw.y,r.frame)
+ const sign=r.polarity||Math.sign(y)||1
+ const g={x:x*sign,y:y*sign,z:raw.z*sign}
  if(Math.hypot(g.x,g.y,g.z)<2)return
- const ok=w&&[w.alpha,w.beta,w.gamma].every(finite)
+ const ok=rot&&[rot.alpha,rot.beta,rot.gamma].every(finite)
+ let w=null
+ if(ok){
+  const [beta,gamma]=screenAxes(rot.beta,rot.gamma,r.frame)
+  w={alpha:rot.alpha,beta,gamma}
+ }
  const dt=last?(t-last)/1000:0;last=t
  events.push(t);r.samples++;r.first??=t;r.latest=t
  if(dt>.1)r.gaps++
@@ -127,8 +153,9 @@ function motion(e){
  if(phase==='cal'||phase==='waiting'){
   phase='cal'
   if(g.y<4||Math.abs(angle)>20||Math.abs(Math.hypot(g.x,g.y,g.z)-9.81)>1||(ok&&Math.hypot(w.alpha,w.beta,w.gamma)>5)){
-   cal=[];put('note','画面を手前に向け、縦向き・直立で静止してください');return
+   cal=[];put('note','画面を手前に向け、端末を立てて1秒静止');return
   }
+  r.polarity=sign
   if(dt>.25)cal=[];cal.push({t,angle,y:g.y,z:g.z,a:ok?w.alpha:null,h:ok?w.gamma:null})
   const elapsed=t-cal[0].t
   put('note','基準姿勢を測定中　'+Math.max(0,Math.ceil((1000-elapsed)/1000))+' 秒')
@@ -186,7 +213,7 @@ function tick(force=false){
  }
  r.tick=t
  const mode=r.demo?'デモ':phase==='live'?(gyro?'加速度＋ジャイロ':'加速度のみ'):phase==='lost'?'要補正':last?'補正中':'未取得'
- put('imu','IMU　'+mode)
+ put('imu','IMU　'+mode+(r.frame==null?'':' ／ '+(r.frame%2?'横':'縦')))
  r.avg=r.latest>r.first?((r.samples-1)*1000/(r.latest-r.first)).toFixed(1):null
  put('stats',r.demo?'デモ用の模擬データです。保存されません。':gpsText+'　／　'+(wake?'画面維持中':'画面維持なし')+'\n平均 '+(r.avg??'—')+' Hz　最大間隔 '+Math.round(r.gap)+' ms　100 ms超 '+r.gaps+' 回'+(saved?'':'\n保存不可。停止後に CSV をダウンロードしてください。'))
  trace.push([t,bank]);while(trace.length&&trace[0][0]<t-30000)trace.shift()
@@ -236,7 +263,7 @@ function stop(reason){
  put('demo','▷ デモ');put('start','START');$('start').classList.remove('stop')
  if($('prepare')){$('prepare').disabled=false;put('prepare','計測準備')}
  if($('stand'))$('stand').disabled=false
- if(r.demo||preview){preview=false;forward=null;r=null;put('note','停止中に縦向きで固定して START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','スマホを縦に固定し、車体を直立させて START');return}
+ if(r.demo||preview){preview=false;forward=null;r=null;put('note','停車して縦または横で固定し START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','計測準備でセンサー確認 ／ START で記録');return}
  r.reason=reason
  if(!r.samples&&!r.points){put('state','● データなし');put('note','センサー・GPS とも未取得のため保存しませんでした');try{localStorage.removeItem(prefix+r.id)}catch{};return}
  save();put('state','● 記録終了');put('note',reason+(saved?'　／　走行ログに保存しました':'　／　保存できません。今すぐ CSV を取得してください'))
@@ -389,3 +416,30 @@ if($('playback')&&$('viewer')?.addEventListener){
 }
 
 historyList();render();window.addEventListener('resize',render)
+
+// Fullscreen must be requested directly from a button gesture.
+const fullButton=$('fullScreen')
+if(fullButton && document.documentElement){
+ const root=document.documentElement
+ const active=()=>!!(document.fullscreenElement||document.webkitFullscreenElement)
+ const refresh=()=>{
+  const on=active()
+  fullButton.textContent=on?'元に戻す':'全画面'
+  fullButton.setAttribute('aria-pressed',String(on))
+  requestAnimationFrame(render)
+ }
+ const hint=()=>{ $('fullHint').hidden=false }
+ fullButton.onclick=async()=>{
+  $('fullHint').hidden=true
+  try{
+   if(active())await (document.exitFullscreen||document.webkitExitFullscreen).call(document)
+   else if(root.requestFullscreen && document.fullscreenEnabled!==false)
+    await root.requestFullscreen({navigationUI:'hide'})
+   else if(root.webkitRequestFullscreen)await root.webkitRequestFullscreen()
+   else hint()
+  }catch{hint()}
+ }
+ for(const name of ['fullscreenchange','webkitfullscreenchange'])document.addEventListener(name,refresh)
+ for(const name of ['fullscreenerror','webkitfullscreenerror'])document.addEventListener(name,hint)
+ if(window.matchMedia?.('(display-mode: standalone)').matches||navigator.standalone)fullButton.hidden=true
+}
