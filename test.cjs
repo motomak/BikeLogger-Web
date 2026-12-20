@@ -44,3 +44,38 @@ lean(-6,30,-24);lean(0,75)
 assert.ok(run('base < -11'))
 run('stop("test")')
 console.log('Preview, stand lift, G peaks and departure lock OK')
+for(const degrees of [0,90,180,270,-90])for(const sign of [1,-1]){
+ const rad=degrees*Math.PI/180, tilt=.4
+ scope.window.screen={orientation:{angle:degrees}}
+ function motionAt(a,n){
+  const vertical=sign*9.81*Math.cos(tilt)
+  scope.event={rotationRate:{alpha:-a*Math.cos(tilt),beta:a*Math.sin(tilt)*Math.sin(rad),gamma:a*Math.sin(tilt)*Math.cos(rad)},
+    accelerationIncludingGravity:{x:vertical*Math.sin(rad),y:vertical*Math.cos(rad),z:sign*9.81*Math.sin(tilt)}}
+  for(let j=0;j<n;j++){t+=1000/60;run('motion(event)')}
+ }
+ run('begin(false)')
+ motionAt(0,70)
+ assert.equal(run('phase'),'live')
+ assert.ok(Math.abs(run('r.pitch')-tilt)<1e-6)
+ motionAt(25,60)
+ assert.equal(run('Math.round(bank)'),25)
+ motionAt(-40,60)
+ assert.equal(run('Math.round(bank)'),-15)
+ assert.ok(Math.abs(run('forward'))<.001)
+ run('stop("test")')
+}
+console.log('Screen axis and gyro tests passed')
+run('forceReverse=true')
+for(const angle of [0,180]){
+ scope.window.screen.orientation.angle=angle
+ run('begin(false)')
+ lean(180,70)
+ assert.equal(run('r.frame'),2)
+ assert.equal(run('phase'),'live')
+ lean(180,60,0,.18)
+ assert.ok(run('r.accel>.16'))
+ lean(180,60,-15)
+ assert.equal(run('Math.round(bank)'),15)
+ run('stop("reverse")')
+}
+console.log('Reverse mount with 0 and 180 degree OS orientations OK')
