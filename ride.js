@@ -112,10 +112,34 @@ function reset(){
 }
 // DeviceMotion axes follow the device, even when CSS is in landscape.
 // Screen angle is counter-clockwise. beta is X, gamma is Y and alpha is Z.
-function frameAngle(){
+function systemAngle(){
  const a=window.screen?.orientation?.angle
  const deg=finite(a)?a:finite(window.orientation)?window.orientation:0
  return (Math.round(deg/90)%4+4)%4
+}
+// When a portrait phone refuses reverse portrait, rotate both the
+// instrument and the calibration frame once. Native 180° needs no override.
+const invertBox=$('inverted')
+let forceReverse=false
+function frameAngle(){
+ const q=systemAngle()
+ return forceReverse && q===0?2:q
+}
+function refreshMount(){
+ document.body.classList.toggle('inverted',forceReverse && systemAngle()===0)
+}
+if(invertBox && document.body){
+ try{forceReverse=localStorage.getItem('bikeWebReverse')==='yes'}catch{}
+ invertBox.checked=forceReverse
+ invertBox.onchange=()=>{
+  forceReverse=invertBox.checked
+  try{localStorage.setItem('bikeWebReverse',forceReverse?'yes':'no')}catch{}
+  refreshMount()
+ }
+ window.screen?.orientation?.addEventListener?.('change',refreshMount)
+ window.addEventListener('orientationchange',refreshMount)
+ window.addEventListener('resize',refreshMount)
+ refreshMount()
 }
 function screenAxes(x,y,q){
  switch(q){
@@ -213,7 +237,7 @@ function tick(force=false){
  }
  r.tick=t
  const mode=r.demo?'デモ':phase==='live'?(gyro?'加速度＋ジャイロ':'加速度のみ'):phase==='lost'?'要補正':last?'補正中':'未取得'
- put('imu','IMU　'+mode+(r.frame==null?'':' ／ '+(r.frame%2?'横':'縦')))
+ put('imu','IMU　'+mode+(r.frame==null?'':' ／ '+(r.frame%2?'横':r.frame===2?'縦180°':'縦')))
  r.avg=r.latest>r.first?((r.samples-1)*1000/(r.latest-r.first)).toFixed(1):null
  put('stats',r.demo?'デモ用の模擬データです。保存されません。':gpsText+'　／　'+(wake?'画面維持中':'画面維持なし')+'\n平均 '+(r.avg??'—')+' Hz　最大間隔 '+Math.round(r.gap)+' ms　100 ms超 '+r.gaps+' 回'+(saved?'':'\n保存不可。停止後に CSV をダウンロードしてください。'))
  trace.push([t,bank]);while(trace.length&&trace[0][0]<t-30000)trace.shift()
@@ -229,6 +253,7 @@ async function begin(demo,checking=false){
  if(phase)return
  preview=checking;departed=false
  if($('prepare')){$('prepare').disabled=!checking;put('prepare',checking?'準備終了':'計測準備')}
+ if(invertBox)invertBox.disabled=true
  if($('stand'))$('stand').disabled=true
  const id=Date.now()
  r={id,idTime:now(),tick:now(),demo,rows:[],m:0,left:0,right:0,points:0,samples:0,gaps:0,gap:0,next:0,flush:5}
@@ -262,6 +287,7 @@ function stop(reason){
  $('gps').disabled=$('demo').disabled=false;$('zero').disabled=true;$('demo').classList.remove('on')
  put('demo','▷ デモ');put('start','START');$('start').classList.remove('stop')
  if($('prepare')){$('prepare').disabled=false;put('prepare','計測準備')}
+ if(invertBox)invertBox.disabled=false
  if($('stand'))$('stand').disabled=false
  if(r.demo||preview){preview=false;forward=null;r=null;put('note','停車して縦または横で固定し START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','計測準備でセンサー確認 ／ START で記録');return}
  r.reason=reason
@@ -407,10 +433,10 @@ if($('playback')&&$('viewer')?.addEventListener){
  chart.onpointerdown=e=>{
   if(!replay)return
   pauseReplay();chart.setPointerCapture(e.pointerId)
-  drag={x:e.clientX,time:replay.t}
+  drag={x:e.clientX,time:replay.t,sign:document.body.classList.contains('inverted')?-1:1}
  }
  chart.onpointermove=e=>{
-  if(drag)drawReplay(drag.time+(drag.x-e.clientX)*920/(15*chart.clientWidth))
+  if(drag)drawReplay(drag.time+drag.sign*(drag.x-e.clientX)*920/(15*chart.clientWidth))
  }
  chart.onlostpointercapture=()=>{drag=null}
 }
