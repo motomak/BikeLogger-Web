@@ -25,6 +25,8 @@ body.dark,body.dark section,body.dark nav,body.dark #gauge{background:#0d2534;co
  section>.field{display:none}.panel{gap:4px;padding:6px 10px}
  #stats{font-size:11px;line-height:1.35}#note{font-size:13px}
  section{padding:5px 8px;gap:5px}.tools button{min-height:34px}}
+body.inverted main,body.inverted dialog{transform:rotate(180deg)}
+body.inverted main{padding:env(safe-area-inset-bottom) env(safe-area-inset-left) env(safe-area-inset-top) env(safe-area-inset-right)}
 </style>
 <main><div id="gauge">
 <svg viewBox="0 0 360 285" preserveAspectRatio="none"><g id="ground"><rect x="-400" y="218" width="1200" height="500" fill="#405968"/><path d="M-400 218H800" stroke="#f3fcff" stroke-width="4"/></g></svg>
@@ -38,7 +40,7 @@ body.dark,body.dark section,body.dark nav,body.dark #gauge{background:#0d2534;co
 <canvas id="plot" width="900" height="128"></canvas>
 <small id="imu">IMU　未測定</small><div id="stats">直近30秒の傾き　／　上が右、下が左</div></div>
 <div class="field ghost">行先を入力　<span>検索</span></div><small>地図・検索は未対応　／　<span id="offline" role="status">圏外起動の準備中</span></small></section></main>
-<dialog id="preferences"><div class="row"><h2>設定</h2><button onclick="preferences.close()">閉じる</button></div><label><input type="checkbox" checked id="gps"> GPS 計測・記録</label><label><input id="stand" type="checkbox" checked> サイドスタンド補正（試験）</label><p>「計測準備」でモーションとGPSを確認します。STARTまで保存しません。画面をライダーに向け、縦か横に固定して1秒静止してください。横向きは左右どちらにも対応。左に傾いた状態で1秒静止し、GPS停車確認後に車体を起こして1秒静止すると自動補正します。補正されない場合は停車中に直立させてタイヤをタップ。Aは加速、Bは減速の推定ピークです。</p><p>iPhone は Safari、Android は Chrome で開き、モーションと必要に応じて位置情報を許可します。大切なログは CSV で保存してください。画面を隠すと記録は終了します。角度は参考値です。操作は停車中に限り、運転判断に使わないでください。</p></dialog>
+<dialog id="preferences"><div class="row"><h2>設定</h2><button onclick="preferences.close()">閉じる</button></div><label><input type="checkbox" checked id="gps"> GPS 計測・記録</label><label><input id="inverted" type="checkbox"> 上下逆取付（GoldWing・縦180°）</label><p>逆さにしても画面が回転しない場合に ON。設定は次回も有効です。横画面では通常の自動判定になります。</p><label><input id="stand" type="checkbox" checked> サイドスタンド補正（試験）</label><p>「計測準備」でモーションとGPSを確認します。STARTまで保存しません。画面をライダーに向け、縦か横に固定して1秒静止してください。横向きは左右どちらにも対応。左に傾いた状態で1秒静止し、GPS停車確認後に車体を起こして1秒静止すると自動補正します。補正されない場合は停車中に直立させてタイヤをタップ。Aは加速、Bは減速の推定ピークです。</p><p>iPhone は Safari、Android は Chrome で開き、モーションと必要に応じて位置情報を許可します。大切なログは CSV で保存してください。画面を隠すと記録は終了します。角度は参考値です。操作は停車中に限り、運転判断に使わないでください。</p></dialog>
 <dialog id="displayMenu"><div class="row"><h2>MAP・表示</h2><button onclick="displayMenu.close()">閉じる</button></div><label><input type="checkbox" onchange="document.body.classList.toggle('dark',this.checked)"> 夜間表示</label><p>地図・雨表示・ECO は未対応です。</p></dialog>
 <dialog id="viewer"><div class="row"><h2>走行ログ　<span id="count">0 件</span></h2><button onclick="viewer.close()">閉じる</button></div><p>再生を押し、グラフを左右に動かして確認できます。GPS記録時はCSVに位置情報が含まれます。デモは保存しません。</p><div id="playback" hidden><div class="row"><button id="play">▶ 再生</button><b id="elapsed"></b><button id="pace">1×</button></div>
 <div id="values"></div><canvas width="920" height="350" id="chart"></canvas>
