@@ -12,6 +12,35 @@ for(const polarity of [-1,1])for(const hz of [20,60,200]){
  send(-30,hz);send(50,hz);run('tick()')
  assert.equal(run('rate'),hz);assert.equal(run('Math.round(r.right)'),30);assert.equal(run('Math.round(r.left)'),20)
  t+=400;send(0,1);assert.equal(run('phase'),'lost');run('stop("test")')
- assert.equal(run("r.rows.at(-1).split(',').length"),15)
+ assert.equal(run("r.rows.at(-1).split(',').length"),16)
  console.log(polarity,hz,'Hz OK')
 }
+el.checked=true
+function lean(deg,n,rotation=0,acc=0){
+ const a=deg*Math.PI/180
+ scope.event={rotationRate:{alpha:rotation,beta:0,gamma:0},accelerationIncludingGravity:{x:-9.81*Math.sin(a),y:9.81*Math.cos(a),z:-9.81*acc}}
+ for(let i=0;i<n;i++){t+=1000/60;run('motion(event)')}
+}
+function gps(v){
+ scope.v=v
+ run('position({coords:{accuracy:4,latitude:35,longitude:137,speed:v},timestamp:now()})')
+}
+run('begin(false,true)')
+lean(-12,320);run('tick()')
+assert.equal(run('r.rows.length'),0)
+run('startLogging()')
+gps(0)
+lean(-6,30,-24);lean(0,70)
+assert.equal(run('base'),0)
+assert.equal(run('bank'),0)
+assert.ok(run('r.liftSeconds>0'))
+lean(0,60,0,.2)
+assert.ok(run('r.accel>.19'))
+lean(0,60,0,-.2)
+assert.ok(run('r.brake>.19'))
+run('stop("test");begin(false)')
+lean(-12,70);gps(8);gps(0)
+lean(-6,30,-24);lean(0,75)
+assert.ok(run('base < -11'))
+run('stop("test")')
+console.log('Preview, stand lift, G peaks and departure lock OK')
