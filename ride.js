@@ -16,8 +16,65 @@ function peakArc(id,side,amount){
 }
 const clock=s=>[Math.floor(s/3600),Math.floor(s/60)%60,Math.floor(s%60)].map(n=>String(n).padStart(2,'0')).join(':')
 let r=null,cal,last=0,bias=0,base=0,gyro=false,bank=null,watch=null,prev=null,fix=0,speed=null,rate=null,events=[],trace=[],timer,wake,gpsText='',saved=true,phase='',rest=0
+let preview=false,forward=null,standPose=null,stable=[],departed=false,movingSince=0
+function setForward(value){
+ forward=value
+ if(value!=null){
+  r.accel=Math.max(r.accel||0,value)
+  r.brake=Math.max(r.brake||0,-value)
+ }
+}
+function updateG(){
+ if(!$('gpin'))return
+ const pin=$('gpin')
+ pin.hidden=forward==null
+ for(const key of ['accel','brake'])put(key,(key==='accel'?'A ':'B ')+(forward==null?'—':(r[key]||0).toFixed(2))+' G')
+ if(!pin.hidden){
+  const b=$('gauge').getBoundingClientRect?.()
+  if(!b)return
+  const scale=Math.min(b.width/360,b.height/285)
+  pin.style.top=(b.height/2+(-10.5+Math.max(-1,Math.min(1,forward/.35))*70)*scale)+'px'
+  pin.style.background=Math.abs(forward)<.02?'#52758b':forward>0?'#189dd8':'#ee9144'
+ }
+}
+// Portrait mount facing the rider. Project specific force onto the forward
+// axis, orthogonal to gravity at calibration. Pitch changes introduce error.
+function vehicleMotion(t,g,w,ok,dt,angle,gravityAngle){
+ const rawG=(g.y*Math.sin(r.pitch)-g.z*Math.cos(r.pitch))/9.80665
+ setForward((forward??0)+(rawG-(forward??0))*(1-Math.exp(-dt/.22)))
+ if(Math.abs(forward)>.09)movingSince||=t
+ else movingSince=0
+ if(movingSince && t-movingSince>500){departed=true;standPose=null;stable=[]}
+ if(!standPose || departed)return
+ const change=angle-standPose.angle
+ const eligible=fix && t-fix<3000 && speed!=null && speed<3 && ok &&
+  change>=5 && change<=32 && Math.abs(angle)<4 && Math.abs(bank-change)<5 &&
+  Math.abs(gravityAngle-r.pitch)<.12 && Math.abs(Math.hypot(g.x,g.y,g.z)-9.81)<.7 &&
+  Math.hypot(w.alpha,w.beta,w.gamma)<4
+ if(!eligible){stable=[];return}
+ stable.push({t,angle,y:g.y,z:g.z,a:w.alpha,h:w.gamma})
+ if(t-stable[0].t<1000||stable.length<8)return
+ cal=stable
+ calibrate(true)
+}
+function calibrate(lifted){
+ const mean=k=>cal.reduce((s,v)=>s+v[k],0)/cal.length
+ base=mean('angle');r.pitch=Math.atan2(mean('z'),mean('y'))
+ gyro=cal.every(v=>v.a!=null)
+ bias=gyro?mean('h')*Math.sin(r.pitch)-mean('a')*Math.cos(r.pitch):0
+ bank=0;rest=0;phase='live';$('zero').disabled=false
+ standPose=!lifted && !departed && gyro && $('stand')?.checked && base<=-6 ? {angle:base}:null
+ stable=[];cal=[];forward=0
+ if(lifted){
+  r.left=r.right=r.accel=r.brake=0
+  r.liftSeconds=(now()-r.idTime)/1000
+  trace=[]
+ }
+ put('note',lifted?'車体を起こした姿勢で 0° に補正しました':standPose?'仮の0° ／ GPS停車確認後に起こして1秒静止':gyro?(preview?'準備完了 ／ 保存は START から':'バンク角を推定中 ／ 操作は停車中に'):'加速度のみ ／ 傾きは静止確認専用')
+}
 const ctx=$('plot').getContext('2d')
 function render(){
+ updateG()
  const a=bank??0
  const gauge=$('gauge')
  if(gauge?.getBoundingClientRect){
@@ -48,6 +105,7 @@ function render(){
  }
 }
 function reset(){
+ forward=null;standPose=null;stable=[];movingSince=0
  cal=[];last=0;bank=null;gyro=false;rest=0;rate=null;events=[];phase='cal'
  put('note','直立のまま約1秒静止してください');$('zero').disabled=true
 }
@@ -75,14 +133,9 @@ function motion(e){
   const elapsed=t-cal[0].t
   put('note','基準姿勢を測定中　'+Math.max(0,Math.ceil((1000-elapsed)/1000))+' 秒')
   if(elapsed<1000||cal.length<8)return
-  const mean=k=>cal.reduce((s,v)=>s+v[k],0)/cal.length
-  base=mean('angle');r.pitch=Math.atan2(mean('z'),mean('y'))
-  gyro=cal.every(v=>v.a!=null)
-  bias=gyro?mean('h')*Math.sin(r.pitch)-mean('a')*Math.cos(r.pitch):0
-  bank=0;phase='live';$('zero').disabled=false
-  put('note',gyro?'バンク角を推定中　／　操作は停車中に':'加速度のみ　／　傾きは静止確認専用')
+  calibrate(false)
  }else if(phase==='live'){
-  if(dt>.25||(gyro&&!ok)){phase='lost';bank=null;put('note','計測が途切れました。停車して 0° 補正してください');return}
+  if(dt>.25||(gyro&&!ok)){phase='lost';bank=forward=null;put('note','計測が途切れました。停車して 0° 補正してください');return}
   const acc=angle-base
   if(gyro){
    const roll=w.gamma*Math.sin(r.pitch)-w.alpha*Math.cos(r.pitch)-bias
@@ -91,7 +144,8 @@ function motion(e){
    rest=Math.hypot(w.alpha,w.beta,w.gamma)<1.6&&Math.abs(Math.hypot(g.x,g.y,g.z)-9.81)<.32&&(speed??0)<3?rest+dt:0
    if(rest>.45)bank+=(acc-bank)*(1-Math.exp(-dt/.45))
   }else bank+=(acc-bank)*(1-Math.exp(-dt/.12))
-  if(Math.abs(bank)>90){phase='lost';bank=null;put('note','推定範囲外です。停車して 0° 補正してください')}
+  vehicleMotion(t,g,w,ok,dt,angle,Math.atan2(g.z,g.y))
+  if(Math.abs(bank)>90){phase='lost';bank=forward=null;put('note','推定範囲外です。停車して 0° 補正してください')}
  }
  peaks()
 }
@@ -104,7 +158,8 @@ function position(p){
  if(!finite(acc)||acc>50){gpsText='GPS 精度不足';speed=null;return}
  const point={lat,lon,acc,t:p.timestamp}
  speed=finite(v)?v*3.6:null
- if(prev){
+ if(speed>=3){if(standPose)put('note','発進を検出。停車時に直立させタイヤで補正');departed=true;standPose=null;stable=[]}
+ if(prev&&!preview){
   const dt=(point.t-prev.t)/1000
   const d=6371000*rad*Math.hypot(lat-prev.lat,(lon-prev.lon)*Math.cos(lat*rad))
   if(dt>0&&dt<=15&&d/dt<100&&d>Math.max(2,acc*.4)&&(speed==null||speed>2))r.m+=d
@@ -121,10 +176,10 @@ function tick(force=false){
  const t=now(),s=(t-r.idTime)/1000
  r.seconds=s;put('time',clock(s))
  if(r.demo){
-  bank=33*Math.sin(s*1.02)*Math.cos(s*.29);speed=48+12*Math.sin(.8*s);r.m+=speed*(t-r.tick)/3600;r.points=1;peaks()
+  bank=33*Math.sin(s*1.02)*Math.cos(s*.29);speed=48+12*Math.sin(.8*s);r.m+=speed*(t-r.tick)/3600;r.points=1;setForward(.22*Math.sin(s*1.7));peaks()
  }else{
   if(s>5&&!last&&phase==='cal'){phase='waiting';put('note','モーション未取得。ブラウザのセンサー権限を確認してください')}
-  if(last&&t-last>1000&&phase==='live'){phase='lost';bank=null;put('note','モーション停止。停車して 0° 補正してください')}
+  if(last&&t-last>1000&&phase==='live'){phase='lost';bank=forward=null;put('note','モーション停止。停車して 0° 補正してください')}
   while(events.length&&events[0]<t-2000)events.shift()
   rate=events.length>1?Math.round((events.length-1)*1000/(events.at(-1)-events[0])):null
   if(fix&&t-fix>6000){speed=null;gpsText='GPS 更新待ち'}
@@ -136,22 +191,25 @@ function tick(force=false){
  put('stats',r.demo?'デモ用の模擬データです。保存されません。':gpsText+'　／　'+(wake?'画面維持中':'画面維持なし')+'\n平均 '+(r.avg??'—')+' Hz　最大間隔 '+Math.round(r.gap)+' ms　100 ms超 '+r.gaps+' 回'+(saved?'':'\n保存不可。停止後に CSV をダウンロードしてください。'))
  trace.push([t,bank]);while(trace.length&&trace[0][0]<t-30000)trace.shift()
  render()
- if(!r.demo&&(force||s>=r.next)){
+ if(!preview&&!r.demo&&(force||s>=r.next)){
   const p=fix&&t-fix<6000?prev:null
-  r.rows.push([new Date().toISOString(),s.toFixed(2),mode,bank?.toFixed(2),speed?.toFixed(1),r.m.toFixed(1),p?.lat,p?.lon,p?.acc,rate,r.samples,Math.round(r.gap),r.gaps,r.valid?r.left.toFixed(2):null,r.valid?r.right.toFixed(2):null].join(','))
+  r.rows.push([new Date().toISOString(),s.toFixed(2),mode,bank?.toFixed(2),speed?.toFixed(1),r.m.toFixed(1),p?.lat,p?.lon,p?.acc,rate,r.samples,Math.round(r.gap),r.gaps,r.valid?r.left.toFixed(2):null,r.valid?r.right.toFixed(2):null,forward?.toFixed(3)].join(','))
   r.next=Math.floor(s)+1
   if(s>=r.flush){r.flush=s+5;save()}
  }
 }
-async function begin(demo){
+async function begin(demo,checking=false){
  if(phase)return
+ preview=checking;departed=false
+ if($('prepare')){$('prepare').disabled=!checking;put('prepare',checking?'準備終了':'計測準備')}
+ if($('stand'))$('stand').disabled=true
  const id=Date.now()
  r={id,idTime:now(),tick:now(),demo,rows:[],m:0,left:0,right:0,points:0,samples:0,gaps:0,gap:0,next:0,flush:5}
  const current=r
  trace=[];speed=prev=null;fix=0;reset()
  $('gps').disabled=true;$('demo').disabled=!demo;$('demo').classList.toggle('on',demo)
- put('demo',demo?'デモ終了':'▷ デモ');put('state',demo?'● DEMO':'● REC')
- put('start','STOP');$('start').classList.add('stop')
+ put('demo',demo?'デモ終了':'▷ デモ');put('state',demo?'● DEMO':preview?'準備中':'● REC')
+ if(!preview){put('start','STOP');$('start').classList.add('stop')}
  gpsText=$('gps').checked?'GPS 待機中':'GPS オフ'
  if(demo){phase='demo';put('note','デモ走行　／　実測するにはデモを終了してください')}
  timer=setInterval(()=>tick(),100);tick()
@@ -176,7 +234,9 @@ function stop(reason){
  watch=null;wake?.release();wake=null
  $('gps').disabled=$('demo').disabled=false;$('zero').disabled=true;$('demo').classList.remove('on')
  put('demo','▷ デモ');put('start','START');$('start').classList.remove('stop')
- if(r.demo){r=null;put('note','停止中に縦向きで固定して START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','スマホを縦に固定し、車体を直立させて START');return}
+ if($('prepare')){$('prepare').disabled=false;put('prepare','計測準備')}
+ if($('stand'))$('stand').disabled=false
+ if(r.demo||preview){preview=false;forward=null;r=null;put('note','停止中に縦向きで固定して START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','スマホを縦に固定し、車体を直立させて START');return}
  r.reason=reason
  if(!r.samples&&!r.points){put('state','● データなし');put('note','センサー・GPS とも未取得のため保存しませんでした');try{localStorage.removeItem(prefix+r.id)}catch{};return}
  save();put('state','● 記録終了');put('note',reason+(saved?'　／　走行ログに保存しました':'　／　保存できません。今すぐ CSV を取得してください'))
@@ -194,26 +254,138 @@ function historyList(){
   const el=document.createElement('div');el.className='log'
   const row=document.createElement('div');row.className='row'
   row.textContent=new Date(x.id).toLocaleString('ja-JP')+'　'+clock(x.seconds)
+  if($('playback')&&x.rows?.length){
+   const replay=document.createElement('button')
+   replay.textContent='再生';replay.onclick=()=>openReplay(x)
+   row.append(replay)
+  }
   for(const name of ['CSV','削除']){
    const b=document.createElement('button');b.textContent=name
    b.onclick=()=>{
     if(name==='削除'){
      if(!confirm('このログを削除しますか？'))return
+     if($('playback'))closeReplay()
      try{localStorage.removeItem(prefix+x.id)}catch{}
      if(r?.id===x.id)saved=true
      historyList();return
     }
     const link=document.createElement('a')
-    link.href=URL.createObjectURL(new Blob(['\ufeffutc,elapsed_s,mode,bank_right_deg,speed_kmh,distance_m,latitude,longitude,accuracy_m,event_hz,samples,max_gap_ms,gaps_over_100ms,left_max_deg,right_max_deg\r\n'+x.rows.join('\r\n')],{type:'text/csv;charset=utf-8'}))
+    link.href=URL.createObjectURL(new Blob(['\ufeffutc,elapsed_s,mode,bank_right_deg,speed_kmh,distance_m,latitude,longitude,accuracy_m,event_hz,samples,max_gap_ms,gaps_over_100ms,left_max_deg,right_max_deg,forward_g\r\n'+x.rows.map(row=>row.split(',').length===15?row+',':row).join('\r\n')],{type:'text/csv;charset=utf-8'}))
     link.download='BikeLoggerWeb_'+x.id+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
    };row.append(b)
   }
   el.append(row,document.createTextNode((x.reason||'中断')+'　'+(x.valid?'左 '+Math.round(x.left)+'°　右 '+Math.round(x.right)+'°':'角度なし')+'　'+(x.avg??'—')+' Hz　'+(x.m/1000).toFixed(2)+' km'));list.append(el)
  }
 }
-$('start').onclick=()=>phase?stop('停止'):begin(false)
+function startLogging(){
+ if(!preview)return phase?stop('停止'):begin(false)
+ preview=false
+ const t=now()
+ Object.assign(r,{id:Date.now(),idTime:t,tick:t,rows:[],m:0,seconds:0,left:0,right:0,accel:0,brake:0,points:0,samples:0,gaps:0,gap:0,next:0,flush:5,first:null,latest:null,valid:false})
+ delete r.liftSeconds
+ prev=null;trace=[];events=[];rate=null
+ if(!fix||t-fix>3000){speed=null;fix=0}
+ if(phase==='live'&&(!last||t-last>250))reset()
+ else if(phase==='live'&&!standPose)put('note',gyro?'バンク角を推定中 ／ 操作は停車中に':'加速度のみ ／ 傾きは静止確認専用')
+ $('prepare').disabled=true;put('prepare','計測準備')
+ put('state','● REC');put('start','STOP');$('start').classList.add('stop')
+ tick()
+}
+if($('prepare'))$('prepare').onclick=()=>preview?stop('準備終了'):begin(false,true)
+$('start').onclick=startLogging
 $('demo').onclick=()=>phase?stop('終了'):begin(true)
-$('zero').onclick=reset
+$('zero').onclick=()=>{
+ if(speed>=3){put('note','0° 補正は停車してから行ってください');return}
+ reset()
+}
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop('画面非表示で終了')})
 window.addEventListener('pagehide',()=>stop('ページ終了'))
+let replay=null,playTimer=null,factor=1
+function closeReplay(){
+ clearInterval(playTimer);playTimer=null;replay=null
+ $('playback').hidden=true
+}
+function pauseReplay(){
+ clearInterval(playTimer);playTimer=null
+ put('play','▶ 再生')
+}
+function openReplay(log){
+ pauseReplay()
+ const points=log.rows.map(line=>{
+  const col=line.split(',')
+  const number=i=>col[i]?.trim()&&finite(+col[i])?+col[i]:null
+  return {t:number(1),bank:number(3),speed:number(4),g:number(15)}
+ }).filter(p=>p.t!=null)
+ if(!points.length)return
+ replay={points,t:0,end:points.at(-1).t}
+ $('seek').max=replay.end;$('seek').step=.1
+ $('playback').hidden=false;$('viewer').scrollTop=0
+ drawReplay(points.find(p=>p.bank!=null||p.speed!=null||p.g!=null)?.t??0)
+}
+function drawReplay(time){
+ if(!replay)return
+ const {points,end}=replay
+ const t=replay.t=Math.min(end,Math.max(0,time))
+ $('seek').value=t
+ let lo=0,hi=points.length
+ while(lo<hi){
+  const mid=(hi+lo)>>1
+  if(points[mid].t<=t)lo=mid+1
+  else hi=mid
+ }
+ const i=Math.max(lo-1,0),p=points[i]
+ put('elapsed',clock(t))
+ const fmt=(v,d)=>!finite(v)?'—':v.toFixed(d)
+ put('values',(p.bank==null?'':p.bank<0?'左 ':'右 ')+fmt(p.bank==null?null:Math.abs(p.bank),1)+'°　'+fmt(p.g,2)+' G　'+fmt(p.speed,0)+' km/h')
+ const c=$('chart').getContext('2d')
+ c.clearRect(0,0,920,350)
+ const x=v=>460+(v-t)*15
+ let from=i
+ while(from>0&&points[from].t>t-31)from--
+ c.font='24px sans-serif'
+ for(const [k,y,scale,color,title] of [['bank',65,1,'#6ce6d8','±60°'],['g',185,100,'#ff965e','±0.5G'],['speed',340,.6,'white','km/h']]){
+  c.strokeStyle='#385166';c.lineWidth=2;c.beginPath();c.moveTo(0,y);c.lineTo(920,y);c.stroke()
+  c.strokeStyle=c.fillStyle=color;c.lineWidth=5;c.beginPath()
+  let prevT=null
+  for(let j=from;j<points.length&&points[j].t<=t+31;j++){
+   const q=points[j]
+   if(q[k]==null){prevT=null;continue}
+   const max=k==='bank'?60:k==='g'?50:95
+   const h=y-Math.max(-max,Math.min(max,scale*q[k]))
+   if(prevT==null||q.t-prevT>2){c.moveTo(x(q.t),h);c.fillRect(x(q.t)-3,h-3,6,6)}
+   else c.lineTo(x(q.t),h)
+   prevT=q.t
+  }
+  c.stroke();c.fillText(title,5,y-(k==='speed'?68:30))
+ }
+ c.fillStyle='#ffdc74';c.fillRect(458,0,4,350)
+}
+if($('playback')&&$('viewer')?.addEventListener){
+ $('viewer').addEventListener('close',closeReplay)
+ $('seek').oninput=e=>{pauseReplay();drawReplay(+e.target.value)}
+ $('pace').onclick=()=>{factor=factor===1?5:factor===5?10:1;put('pace',factor+'×')}
+ $('play').onclick=()=>{
+  if(!replay||playTimer)return pauseReplay()
+  if(replay.t>=replay.end)drawReplay(0)
+  put('play','Ⅱ 停止')
+  let then=now()
+  playTimer=setInterval(()=>{
+   const t=now()
+   drawReplay(replay.t+(t-then)*factor/1000);then=t
+   if(replay.t>=replay.end)pauseReplay()
+  },80)
+ }
+ const chart=$('chart')
+ let drag=null
+ chart.onpointerdown=e=>{
+  if(!replay)return
+  pauseReplay();chart.setPointerCapture(e.pointerId)
+  drag={x:e.clientX,time:replay.t}
+ }
+ chart.onpointermove=e=>{
+  if(drag)drawReplay(drag.time+(drag.x-e.clientX)*920/(15*chart.clientWidth))
+ }
+ chart.onlostpointercapture=()=>{drag=null}
+}
+
 historyList();render();window.addEventListener('resize',render)
