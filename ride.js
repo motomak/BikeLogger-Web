@@ -1,22 +1,43 @@
 'use strict'
 const $=id=>document.getElementById(id),put=(id,value)=>$(id).textContent=value
 const finite=Number.isFinite,rad=Math.PI/180,now=()=>performance.now()
+if($('dial')) {
 for(let a=-60;a<=60;a+=5){
  const c=a<0?'#61dcd1':a>0?'#ff845b':'white'
  $('dial').innerHTML+='<g transform="rotate('+a+' 170 185)"><path d="M170 24v'+(a%15?7:14)+'" stroke="'+c+'" stroke-width="'+(a%15?2:4)+'"/>'+(a%15?'':'<text x="170" y="56" fill="'+c+'" text-anchor="middle" font-size="13" transform="rotate('+(-a)+' 170 51)">'+Math.abs(a)+'°</text>')+'</g>'
 }
 for(let y=131;y<179;y+=10)$('tread').innerHTML+='<path d="M154 '+y+'l11 7m10 0 11 -7"/>'
+} else for(let a=0;a<=180;a+=10){
+ $('marks').innerHTML+='<path transform="rotate('+a+' 180 222)" d="M25 222h'+(a%30?6:12)+'" stroke="#f5fcff" stroke-width="2"/>'
+}
+function peakArc(id,side,amount){
+ const theta=Math.min(75,amount)*rad
+ $(id).setAttribute('d',amount?'M'+(180+155*side)+' 222 A155 155 0 0 '+(side===1?0:1)+' '+(180+155*side*Math.cos(theta))+' '+(222-155*Math.sin(theta)):'')
+}
 const clock=s=>[Math.floor(s/3600),Math.floor(s/60)%60,Math.floor(s%60)].map(n=>String(n).padStart(2,'0')).join(':')
 let r=null,cal,last=0,bias=0,base=0,gyro=false,bank=null,watch=null,prev=null,fix=0,speed=null,rate=null,events=[],trace=[],timer,wake,gpsText='',saved=true,phase='',rest=0
 const ctx=$('plot').getContext('2d')
 function render(){
  const a=bank??0
- $('bike').setAttribute('transform','rotate('+Math.max(-65,Math.min(65,a))+' 170 185)')
- put('angle',bank==null?'—':Math.round(Math.abs(a))+'°')
- $('angle').style.color=Math.abs(a)<1?'white':a<0?'#60dbd0':'#ff865f'
+ const gauge=$('gauge')
+ if(gauge?.getBoundingClientRect){
+ const rect=gauge.getBoundingClientRect()
+ const ratio=Math.min(rect.width/360,rect.height/285)
+ const y=142.5+(222-142.5)*ratio*285/rect.height
+ const tilt=Math.max(-75,Math.min(75,a))*rad
+ // Approximate the rounded contact patch on the fixed tire.
+ const drop=25*(1-Math.cos(tilt))/Math.cos(tilt)*ratio*285/rect.height
+ const scale=(rect.width/360)/(rect.height/285)
+ const v=Math.sin(tilt),u=Math.cos(tilt)
+ $('ground').setAttribute('transform','translate(180 '+(y+drop)+') matrix('+[u,v*scale,-v/scale,u,0,0].join(' ')+') translate(-180 -222)')
+ peakArc('lp',-1,r?.left||0);peakArc('rp',1,r?.right||0)
+ }else if($('bike')){
+  $('bike').setAttribute('transform','rotate('+Math.max(-65,Math.min(65,a))+' 170 185)')
+ }
+ put('angle',bank==null?'—':Math.abs(a).toFixed(1)+'°')
  put('hz',rate??'—');put('speed',speed==null?'—':Math.round(speed))
  put('distance',r?.points?(r.m/1000).toFixed(2):'—')
- for(const k of ['left','right'])put(k,r?.valid?Math.round(r[k])+'°':'—')
+ for(const k of ['left','right'])put(k,r?.valid?r[k].toFixed(1)+'°':'—')
  ctx.clearRect(0,0,900,128);ctx.strokeStyle='#33424e';ctx.lineWidth=2
  ctx.beginPath();for(let y of [14,64,114]){ctx.moveTo(0,y);ctx.lineTo(900,y)}ctx.stroke()
  for(let i=1;i<trace.length;i++){
@@ -28,7 +49,7 @@ function render(){
 }
 function reset(){
  cal=[];last=0;bank=null;gyro=false;rest=0;rate=null;events=[];phase='cal'
- put('note','直立のまま約3秒静止してください');$('zero').disabled=true
+ put('note','直立のまま約1秒静止してください');$('zero').disabled=true
 }
 function motion(e){
  if(!r||r.demo||!phase)return
@@ -52,8 +73,8 @@ function motion(e){
   }
   if(dt>.25)cal=[];cal.push({t,angle,y:g.y,z:g.z,a:ok?w.alpha:null,h:ok?w.gamma:null})
   const elapsed=t-cal[0].t
-  put('note','基準姿勢を測定中　'+Math.max(0,Math.ceil((3000-elapsed)/1000))+' 秒')
-  if(elapsed<3000||cal.length<8)return
+  put('note','基準姿勢を測定中　'+Math.max(0,Math.ceil((1000-elapsed)/1000))+' 秒')
+  if(elapsed<1000||cal.length<8)return
   const mean=k=>cal.reduce((s,v)=>s+v[k],0)/cal.length
   base=mean('angle');r.pitch=Math.atan2(mean('z'),mean('y'))
   gyro=cal.every(v=>v.a!=null)
@@ -129,8 +150,8 @@ async function begin(demo){
  const current=r
  trace=[];speed=prev=null;fix=0;reset()
  $('gps').disabled=true;$('demo').disabled=!demo;$('demo').classList.toggle('on',demo)
- put('demo',demo?'デモ終了':'▷ デモ');put('state',demo?'● デモ再生中':'● 記録中')
- put('start','■ STOP');$('start').classList.add('stop')
+ put('demo',demo?'デモ終了':'▷ デモ');put('state',demo?'● DEMO':'● REC')
+ put('start','STOP');$('start').classList.add('stop')
  gpsText=$('gps').checked?'GPS 待機中':'GPS オフ'
  if(demo){phase='demo';put('note','デモ走行　／　実測するにはデモを終了してください')}
  timer=setInterval(()=>tick(),100);tick()
@@ -154,12 +175,14 @@ function stop(reason){
  if(watch!=null)navigator.geolocation.clearWatch(watch)
  watch=null;wake?.release();wake=null
  $('gps').disabled=$('demo').disabled=false;$('zero').disabled=true;$('demo').classList.remove('on')
- put('demo','▷ デモ');put('start','▶ START');$('start').classList.remove('stop')
- if(r.demo){r=null;bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','スマホを縦に固定し、車体を直立させて START');return}
+ put('demo','▷ デモ');put('start','START');$('start').classList.remove('stop')
+ if(r.demo){r=null;put('note','停止中に縦向きで固定して START');bank=speed=rate=null;trace=[];render();put('time','00:00:00');put('imu','IMU　未測定');put('stats','直近30秒の傾き　／　上が右、下が左');put('state','● 待機中');put('note','スマホを縦に固定し、車体を直立させて START');return}
  r.reason=reason
  if(!r.samples&&!r.points){put('state','● データなし');put('note','センサー・GPS とも未取得のため保存しませんでした');try{localStorage.removeItem(prefix+r.id)}catch{};return}
  save();put('state','● 記録終了');put('note',reason+(saved?'　／　走行ログに保存しました':'　／　保存できません。今すぐ CSV を取得してください'))
- historyList();$('history').open=true
+ historyList();if($('viewer')?.showModal){
+  if(!document.hidden && !document.querySelector('dialog[open]'))$('viewer').showModal()
+ }else if($('history'))$('history').open=true
 }
 function historyList(){
  const list=$('logs');list.replaceChildren()
@@ -193,4 +216,4 @@ $('demo').onclick=()=>phase?stop('終了'):begin(true)
 $('zero').onclick=reset
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stop('画面非表示で終了')})
 window.addEventListener('pagehide',()=>stop('ページ終了'))
-historyList();render()
+historyList();render();window.addEventListener('resize',render)
